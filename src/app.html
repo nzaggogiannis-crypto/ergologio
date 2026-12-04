@@ -496,7 +496,6 @@ function refreshViews() {   // ανανεώνει μόνο πίνακες/σύν
   if (!booted || (role === 'employee' && (ui.view === 'me' || ui.view === 'myinv' || !myAccess))) return;
   updateNavBadge();
   if (ui.view === 'admin' && !$('#modal').classList.contains('flex') && !busyIn('#main')) render();
-  if (role === 'owner') discordReminders();
   if (ui.view === 'invoices' && !busyIn('#pendPanel')) renderPending();
   if (ui.view === 'data' && !busyIn('#accessPanel')) renderAccess();
   if (ui.view === 'dashboard') { renderKpis(); if (!busyIn('#dashTable')) renderDashTable(); }
@@ -4807,14 +4806,7 @@ function revokeFull(uid) {
     body: `<p>Ο/η ${esc(f.name || 'χρήστης')} την επόμενη φορά που θα ανοίξει τη σελίδα θα δει μόνο «Αποστολή αιτήματος». Για να μην μπαίνει καθόλου, αφαίρεσέ τον και από την Κοινοποίηση.</p>`,
     onOk: () => { commit([M('meta/access', { full: { [uid]: null } })]); renderAccess(); toast('Η πλήρης πρόσβαση αφαιρέθηκε', 'warn'); } });
 }
-function extChanged() { updateNavBadge(); scheduleRefresh(); if (booted && role === 'owner') { setTimeout(notifPopup, 400); discordJoins(); } }
-function discordJoins() {
-  const c = docs['meta/discord']; if (!isSuperAdmin || !ext.accessLoaded || !dcRoute(c, 'users')) return;
-  const sent = c.sent || {}, fresh = Object.entries(ext.joins).filter(([uid, v]) => v && v.name !== undefined && !(ext.access || {})[uid] && !linkOf(uid) && !sent['join_' + uid]);
-  if (!fresh.length) return;
-  fresh.forEach(([, v]) => discord('users', `👤 Νέο αίτημα πρόσβασης: ${v.name || 'χωρίς όνομα'}`, [v.email || '', 'Έγκριση από «Χρήστες & δικαιώματα».']));
-  commit([M('meta/discord', { sent: Object.fromEntries(fresh.map(([uid]) => ['join_' + uid, Date.now()])) })]);
-}
+function extChanged() { updateNavBadge(); scheduleRefresh(); if (booted && role === 'owner') { setTimeout(notifPopup, 400); } }
 function updateNavBadge() {
   const n = role === 'owner' ? pendingList().length : 0, r = role === 'owner' ? joinRequests().length : 0;
   const set = (key, count) => {
@@ -4968,111 +4960,10 @@ function renderAccess() {
     <div class="flex-1 min-w-[220px]"><h3 class="font-bold">Χρήστες & δικαιώματα</h3><p class="text-sm text-slate-500 mt-1">Έγκριση νέων χρηστών, ρόλοι και τι βλέπει ο καθένας.${n ? ` <b class="text-rose-600">${n} νέα αιτήματα.</b>` : ''}</p></div>
     <button class="btn btn-primary" onclick="go('admin')">Άνοιγμα</button></section>`;
 }
-/* ============ DISCORD: αυτόματες ειδοποιήσεις σε κανάλι ============
-   Ρύθμιση: meta/discord (ιδιοκτήτες) + αντίγραφο στο shared/notify (για ενέργειες εργαζομένων). Μόνο ο Super Admin την αλλάζει. */
-const DC_EVENTS = [
-  ['inv', '🧾 Τιμολόγια', 'Νέα αγορά, πώληση, προς τρίτους, εισαγωγή από Excel, τιμολόγια εργαζομένων (για έγκριση, εγκρίθηκε, απορρίφθηκε)', 'τιμολογια'],
-  ['proj', '🏗️ Έργα', 'Νέο έργο, επεξεργασία, σύμβαση, απόκρυψη, διαγραφή', 'εργα'],
-  ['att', '📅 Παρουσίες εργαζομένων', 'Δήλωση ημέρας από εργαζόμενο, έγκριση ή απόρριψη', 'παρουσιες'],
-  ['remind', '🔔 Υπενθυμίσεις & λήξεις', 'ΚΤΕΟ, ασφάλειες, συμβάσεις, δικές σου υπενθυμίσεις', 'υπενθυμισεις'],
-  ['users', '👤 Χρήστες', 'Αίτημα πρόσβασης, έγκριση, αλλαγή ρόλου, αφαίρεση', 'χρηστες'],
-];
-const DC_COLOR = { inv: 0xf59e0b, proj: 0x0ea5e9, att: 0x8b5cf6, remind: 0xef4444, users: 0x10b981, test: 0x64748b };
-const dcCfg = () => docs['meta/discord'] || docs['shared/notify'] || {};
-const DC_RE = /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
-/* Σε ποιο κανάλι πάει κάθε κατηγορία: δικό της webhook, αλλιώς το κύριο. null = κλειστή. */
-function dcRoute(c, ev) {
-  if (!c || !c.on) return null;
-  const evs = c.events || {}, on = ev in evs ? evs[ev] : ev === 'att' ? !!evs.staff : false;   // παλιά ρύθμιση «staff»
-  if (!on) return null;
-  return ((c.urls || {})[ev]) || c.url || null;
-}
-async function dcPost(url, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(`Discord ${r.status}${t ? ': ' + t.slice(0, 120) : ''}`); }
-}
-/* Στέλνει ειδοποίηση στο κανάλι της κατηγορίας. Δεν μπλοκάρει ποτέ την εφαρμογή. */
-function discord(ev, title, lines = [], fields = []) {
-  try {
-    if (mode !== 'cloud') return;
-    const url = dcRoute(dcCfg(), ev); if (!url) return;
-    const who = myName || window.__fbEmail || '';
-    const embed = { title: String(title).slice(0, 250), color: DC_COLOR[ev] || 0x64748b, timestamp: new Date().toISOString(),
-      description: lines.filter(Boolean).join('\n').slice(0, 3900) || undefined,
-      fields: fields.filter(f => f && f[1] !== '' && f[1] != null).slice(0, 20).map(([name, value, inline = true]) => ({ name: String(name).slice(0, 250), value: String(value).slice(0, 1000), inline })),
-      footer: { text: 'ΕργοΛόγιο' + (who ? ' · ' + who : '') } };
-    dcPost(url, { username: 'ΕργοΛόγιο', embeds: [embed] }).catch(e => { (window.__diag || []).push('discord: ' + e.message); });
-  } catch (e) {}
-}
-const dcInv = (c, label) => discord('inv', `🧾 ${label}: ${c.supName || '—'}`, [],
-  [['Αξία', fmt.format(+c.amount || 0)], ['Έργο', proj(c.project).name], ['Ημερομηνία', dmy(c.date)], ['Αρ. τιμολογίου', c.invNo || '—'], ['Είδος', (KIND[c.kind] || {}).title || 'Αγορά']]);
-function discordSettingsHTML() {
-  const c = docs['meta/discord'] || {}, urls = c.urls || {};
-  const evOn = k => !c.events ? true : (k in c.events ? c.events[k] : k === 'att' ? !!c.events.staff : true);
-  const active = !!(c.on && (c.url || Object.values(urls).some(Boolean)));
-  return `<section class="card p-5 md:p-6 mb-6 fade-in">
-    <div class="flex flex-wrap items-center gap-3 mb-1"><h3 class="font-bold text-lg">💬 Ειδοποιήσεις στο Discord</h3>
-      <span class="rounded-full px-2 py-0.5 text-[11px] font-bold ${active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}">${active ? 'Ενεργές' : 'Ανενεργές'}</span></div>
-    <p class="text-sm text-slate-500 mb-4">Κάθε κανάλι στο Discord έχει δικό του webhook: ⚙️ καναλιού → Ενσωματώσεις → Webhooks → Νέο Webhook → «Αντιγραφή URL Webhook». Βάλε ένα <b>κύριο</b> και, αν θέλεις, χωριστό για κάθε κατηγορία· όποια μείνει κενή πάει στο κύριο.</p>
-    <form class="space-y-3" onsubmit="event.preventDefault();saveDiscord()">
-      <div><label class="lbl" for="dcUrl">Κύριο κανάλι · Webhook URL</label>
-        <div class="flex gap-2"><input id="dcUrl" class="inp font-mono text-xs" value="${esc(c.url || '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false">
-        <button type="button" class="btn btn-ghost !py-1.5 shrink-0" onclick="testDiscord('')">🔔 Δοκιμή</button></div></div>
-      <label class="flex items-center gap-2 text-sm font-semibold"><input id="dcOn" type="checkbox" class="w-4 h-4 accent-emerald-600" ${c.on || !c.url ? 'checked' : ''}> Αποστολή ειδοποιήσεων</label>
-      <div><div class="lbl">Κατηγορίες και κανάλια</div>
-        <div class="space-y-2">${DC_EVENTS.map(([k, l, d, ch]) => `<div class="rounded-xl border border-slate-200 p-3">
-          <label class="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" class="dc-ev mt-0.5 w-4 h-4 accent-emerald-600" value="${k}" ${evOn(k) ? 'checked' : ''}>
-            <span class="flex-1"><b>${l}</b><span class="block text-xs text-slate-500">${d} · προτεινόμενο κανάλι <span class="font-mono">#${ch}</span></span></span></label>
-          <div class="flex gap-2 mt-2 pl-6"><input id="dcUrl-${k}" class="inp !py-1.5 font-mono text-xs" value="${esc(urls[k] || '')}" placeholder="κενό = στο κύριο κανάλι" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn btn-ghost !py-1.5 shrink-0" onclick="testDiscord('${k}')">🔔 Δοκιμή</button></div></div>`).join('')}</div></div>
-      <div class="flex flex-wrap gap-2 pt-1"><button class="btn btn-primary">Αποθήκευση</button>
-        ${c.url || Object.values(urls).some(Boolean) ? `<button type="button" class="btn btn-ghost !text-rose-600" onclick="clearDiscord()">Αφαίρεση όλων</button>` : ''}</div>
-      <p id="dcRes" class="text-sm min-h-[1.25rem]"></p>
-    </form>
-    <p class="text-xs text-slate-500 mt-2">Τα URL τα βλέπουν μόνο οι ιδιοκτήτες και οι εγκεκριμένοι χρήστες (χρειάζονται για να φεύγουν και οι δικές τους ειδοποιήσεις). Αν διαρρεύσει κάποιο, σβήσ' το στο Discord και βάλε νέο.</p>
-  </section>`;
-}
-function readDiscordForm() {
-  const url = $('#dcUrl').value.trim(), urls = {};
-  DC_EVENTS.forEach(([k]) => { const v = ($('#dcUrl-' + k) || {}).value; if (v && v.trim()) urls[k] = v.trim(); });
-  const events = Object.fromEntries(DC_EVENTS.map(([k]) => [k, false])); document.querySelectorAll('.dc-ev:checked').forEach(c => events[c.value] = true);
-  return { url, urls, on: $('#dcOn').checked, events };
-}
-function saveDiscord() {
-  const v = readDiscordForm(), out = $('#dcRes');
-  const bad = [['κύριο', v.url], ...DC_EVENTS.map(([k, l]) => [l, v.urls[k]])].filter(([, u]) => u && !DC_RE.test(u));
-  if (bad.length) { out.innerHTML = `<span class="text-rose-600">Δεν μοιάζει με Discord webhook: ${bad.map(([l]) => esc(l)).join(', ')} (πρέπει να ξεκινά με https://discord.com/api/webhooks/…).</span>`; return; }
-  const missing = DC_EVENTS.filter(([k]) => v.events[k] && !v.urls[k] && !v.url).map(([, l]) => l);
-  const body = { ...v, upd: Date.now(), sent: (docs['meta/discord'] || {}).sent || {} };
-  commit([{ kind: 'set', path: 'meta/discord', body }]);
-  const { sent, ...pub } = body; directWrite('set', 'shared/notify', pub);
-  render(); toast('✓ Οι ρυθμίσεις Discord αποθηκεύτηκαν');
-  if (missing.length) setTimeout(() => toast(`Χωρίς κανάλι (δεν θα στέλνονται): ${missing.join(', ')}`, 'warn'), 400);
-}
-function clearDiscord() {
-  confirmModal({ title: 'Αφαίρεση Discord;', ok: 'Αφαίρεση', danger: true, body: '<p>Δεν θα στέλνονται πια ειδοποιήσεις σε κανένα κανάλι.</p>',
-    onOk: () => { commit([{ kind: 'del', path: 'meta/discord' }]); directWrite('del', 'shared/notify'); render(); toast('Το Discord αφαιρέθηκε', 'warn'); } });
-}
-async function testDiscord(k) {
-  const v = readDiscordForm(), out = $('#dcRes'), url = (k && v.urls[k]) || v.url;
-  const label = k ? DC_EVENTS.find(e => e[0] === k)[1] : 'Κύριο κανάλι';
-  if (!url || !DC_RE.test(url)) { out.innerHTML = `<span class="text-rose-600">${esc(label)}: βάλε πρώτα ένα σωστό Webhook URL${k ? ' (ή στο κύριο κανάλι)' : ''}.</span>`; return; }
-  out.innerHTML = `<span class="text-slate-500">${esc(label)}: αποστολή δοκιμαστικού μηνύματος…</span>`;
-  try {
-    await dcPost(url, { username: 'ΕργοΛόγιο', embeds: [{ title: `✅ Δοκιμή σύνδεσης · ${label}`, description: k && !v.urls[k] ? 'Αυτή η κατηγορία δεν έχει δικό της κανάλι, οπότε θα έρχεται εδώ (κύριο κανάλι).' : 'Το ΕργοΛόγιο συνδέθηκε σωστά με αυτό το κανάλι.', color: DC_COLOR[k] || DC_COLOR.test,
-      fields: [{ name: 'Από', value: myName || window.__fbEmail || '—', inline: true }, { name: 'Ώρα', value: new Date().toLocaleString('el-GR'), inline: true }], timestamp: new Date().toISOString(), footer: { text: 'ΕργοΛόγιο' } }] });
-    out.innerHTML = `<span class="text-emerald-700 font-semibold">✓ ${esc(label)}: το μήνυμα στάλθηκε. Δες το κανάλι στο Discord.</span>`;
-  } catch (e) {
-    out.innerHTML = `<span class="text-rose-600">${esc(label)}: αποτυχία (${esc(e.message || 'δεν υπάρχει σύνδεση')}). Έλεγξε ότι το URL είναι σωστό και ότι το webhook δεν έχει διαγραφεί.</span>`;
-  }
-}
-/* Υπενθυμίσεις/λήξεις: στέλνονται μία φορά ανά στάδιο (κρατιέται στο meta/discord.sent, κοινό για όλες τις συσκευές) */
-function discordReminders() {
-  const c = docs['meta/discord']; if (role !== 'owner' || !dcRoute(c, 'remind')) return;
-  const sent = c.sent || {}, due = notifActive().filter(x => !sent[x.skey]); if (!due.length) return;
-  due.forEach(x => discord('remind', `${x.icon} ${x.what}: ${x.title}`, [x.sub, `**${whenOf(x)}** (${dmy(x.date)})`]));
-  commit([M('meta/discord', { sent: Object.fromEntries(due.map(x => [x.skey, Date.now()])) })]);
-}
+/* ============ ΕΙΔΟΠΟΙΗΣΕΙΣ ΕΝΕΡΓΕΙΩΝ ============
+   Το Discord αφαιρέθηκε (Δεκ. 2026). Οι κλήσεις discord()/dcInv() μένουν ως σημεία σύνδεσης για το νέο σύστημα ειδοποιήσεων· προς το παρόν δεν κάνουν τίποτα. */
+function discord() {}
+function dcInv() {}
 
 /* ============ SUPER ADMIN: ΧΡΗΣΤΕΣ & ΔΙΚΑΙΩΜΑΤΑ ============ */
 const accessList = () => Object.entries(ext.access || {}).filter(([, v]) => v && UROLES[v.role]).map(([uid, v]) => ({ uid, ...v }))
@@ -5142,7 +5033,7 @@ function adminHTML() {
   const sw = (uid, k, on, dis) => `<button type="button" ${dis ? 'disabled' : ''} onclick="adminSet('${uid}','mod','${k}')" class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${on ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-400'} ${dis ? 'opacity-70 cursor-default' : 'hover:shadow-sm'}">
       <span class="relative inline-block w-7 h-4 rounded-full ${on ? 'bg-emerald-500' : 'bg-slate-300'}"><span class="absolute top-0.5 ${on ? 'left-3.5' : 'left-0.5'} w-3 h-3 rounded-full bg-white shadow transition-all"></span></span>${MODS.find(m => m[0] === k)[1]}</button>`;
   const roleTone = { owner: 'bg-amber-100 text-amber-900', engineer: 'bg-violet-100 text-violet-800', employee: 'bg-slate-100 text-slate-700' };
-  return pageHeader('Χρήστες & δικαιώματα', 'Μόνο εσύ (Super Admin) βλέπεις αυτή τη σελίδα. Οι αλλαγές ισχύουν αμέσως και ελέγχονται και από τη βάση δεδομένων.') + discordSettingsHTML() + `
+  return pageHeader('Χρήστες & δικαιώματα', 'Μόνο εσύ (Super Admin) βλέπεις αυτή τη σελίδα. Οι αλλαγές ισχύουν αμέσως και ελέγχονται και από τη βάση δεδομένων.') + `
   ${reqs.length ? `<section class="card border-amber-300 mb-6 fade-in overflow-hidden"><div class="px-5 py-3.5 bg-amber-50 border-b border-amber-200 font-bold text-amber-900">Νέα αιτήματα (${reqs.length})</div>
     <div class="divide-y divide-slate-100">${reqs.map(r => `<div class="p-4 flex flex-wrap items-center gap-2">
       <div class="min-w-0 flex-1 basis-48"><div class="font-semibold">${esc(r.name || 'Χωρίς όνομα')}</div><div class="text-xs text-slate-400">${esc(r.email || '')}${r.at ? ' · ' + dmy(iso(new Date(r.at))) : ''}</div></div>
@@ -5216,7 +5107,6 @@ const emp = { staff: null, catalog: null, joined: null, items: {}, days: {}, loa
 function employeeStart() {
   const done = k => () => { emp.loaded.add(k); maybeBoot(); };
   listenExtra(`pending/${myUid}/days`, false, m => { emp.days = m; empChanged(); }, done('days'));
-  if (myAccess) listenExtra('shared/notify', true, d => { if (d) docs['shared/notify'] = d; else delete docs['shared/notify']; });
   // Ενότητες που του έχει ανοίξει ο Super Admin: φορτώνονται μόνο αυτά που επιτρέπονται
   [...myMods].forEach(k => (MOD_PATHS[k] || []).forEach(p => staffPaths.add(p)));
   staffPaths.forEach(p => listen(p, p.startsWith('meta/') || p.startsWith('shared/')));
