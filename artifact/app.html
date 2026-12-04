@@ -1183,7 +1183,7 @@ function invoicesHTML() {
   const tab = (key, label, sub) => `<button class="flex-1 sm:flex-none px-4 py-2.5 rounded-lg text-sm font-semibold transition ${k === key ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-900'}"
       onclick="ui.invKind='${key}';ui.invShow=15;ui.invSupplier='';render()">${label} <span class="font-normal text-xs ${k === key ? 'text-slate-500' : 'text-slate-400'}">· ${sub} (${KIND[key].list().length})</span></button>`;
   return pageHeader('Τιμολόγια', 'Αγορές από προμηθευτές (έξοδα), πωλήσεις σε πελάτες (έσοδα) και τιμολόγια προς τρίτους (έξοδα) ανά έργο',
-    `${k === 'exp' ? '<button class="btn btn-ghost" onclick="mailModal()">📧 Εισερχόμενα <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}${k === 'exp' ? '<button class="btn btn-ghost" onclick="mdCheckModal()">🔎 Έλεγχος myDATA <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}<label class="btn btn-ghost cursor-pointer">📊 Εισαγωγή από Excel<input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="xlImportFile(this.files[0]);this.value=''"></label>`) + `
+    `${k === 'exp' ? '<button class="btn btn-ghost" onclick="mailModal()">📧 Εισερχόμενα</button>' : ''}${k === 'exp' ? '<button class="btn btn-ghost" onclick="mdCheckModal()">🔎 Έλεγχος myDATA <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}<label class="btn btn-ghost cursor-pointer">📊 Εισαγωγή από Excel<input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="xlImportFile(this.files[0]);this.value=''"></label>`) + `
   <div id="pendPanel"></div>
   <div class="inline-flex w-full sm:w-auto gap-1 p-1 rounded-xl bg-slate-200/70 mb-5">${tab('exp', 'Αγορές', 'έξοδα')}${tab('sal', 'Πωλήσεις', 'έσοδα')}${tab('thr', 'Προς τρίτους', 'έξοδα')}</div>
   <div class="grid xl:grid-cols-[380px_1fr] gap-6 items-start">
@@ -1446,92 +1446,117 @@ function mdSave(e, mark) {
   md.res.missing = md.res.missing.filter(x => x.mark !== mark); md.res.ok.push({ d, i: c });
   renderInvTable(); mdCheckModal(); toast(`✓ Καταχωρήθηκε: ${c.supName} · ${fmt.format(c.amount)}`);
 }
-/* ============ ΕΙΣΕΡΧΟΜΕΝΑ ΤΙΜΟΛΟΓΙΑ ΑΠΟ EMAIL (DEMO) ============
-   Έως 3 λογαριασμοί Gmail. Στο demo δεν γίνεται σύνδεση με Google: τα email είναι εικονικά, σταθερά ανά λογαριασμό.
-   meta/mail = { accounts: {id: {email}}, st: {msgId: {s: 'done'|'ign', inv}} } */
-const MAIL_KEYS = ['τιμολόγιο', 'τιμολόγια', 'παραστατικό', 'e-invoice', 'einvoicing', 'ηλεκτρονική τιμολόγηση', 'invoice'];
-const MAIL_MAX = 3;
+/* ============ ΕΙΣΕΡΧΟΜΕΝΑ ΤΙΜΟΛΟΓΙΑ ΑΠΟ GMAIL (artifact: πραγματικό, μέσω του Gmail connector του Claude) ============
+   Αναζήτηση με λέξεις-κλειδιά → λίστα· τα νέα μπαίνουν και σε ετικέτα «Τιμολόγια» στο Gmail.
+   meta/mail = { st: {threadId: {s: 'done'|'ign', inv}}, lab: {threadId: 1} } */
+const GM = 'Gmail', GM_LABEL = 'Τιμολόγια';
+const MAIL_KEYS = ['τιμολόγιο', 'τιμολογίου', 'τιμολόγια', 'παραστατικό', 'παραστατικού', 'e-invoice', 'einvoicing', 'invoice', 'ηλεκτρονική τιμολόγηση'];
 const mailDoc = () => docs['meta/mail'] || {};
-const mailAccounts = () => Object.entries(mailDoc().accounts || {}).filter(([, v]) => v && v.email).map(([id, v]) => ({ id, email: v.email }));
+const mailAccounts = () => []; /* ένας λογαριασμός: αυτός του connector */
 const mailSt = id => ((mailDoc().st || {})[id]) || null;
-const MAIL_PROV = ['Πάροχος Ηλεκτρονικής Τιμολόγησης', 'e-Τιμολόγηση Υπηρεσίες'];
-function mailDemoMsgs() {
-  const sups = state.suppliers.map(x => x.name).filter(Boolean), out = [];
-  mailAccounts().forEach(a => {
-    const r = mdRng('mail|' + a.email), n = 6 + Math.floor(r() * 6);
-    for (let k = 0; k < n; k++) {
-      const sup = sups.length ? sups[Math.floor(r() * sups.length)] : 'Προμηθευτής ' + (k + 1);
-      const viaProv = r() < 0.35, no = 'Α-' + (Math.floor(r() * 90000) + 10000), date = addDays(today(), -Math.floor(r() * 25));
-      const subj = viaProv ? `Νέο ηλεκτρονικό παραστατικό (e-invoice) ${no} από ${sup}` : pick2(r, [`Τιμολόγιο ${no}`, `Αποστολή τιμολογίου ${no}`, `Παραστατικό ${no} – ${sup}`]);
-      out.push({ id: a.id + '_' + k, acc: a.email, from: viaProv ? MAIL_PROV[Math.floor(r() * 2)] : sup, sup, subj, date, no,
-        kind: viaProv ? 'link' : 'pdf', file: `${no}.pdf`, net: r2(40 + r() * 2500) });
-    }
-  });
-  return out.sort((x, y) => y.date.localeCompare(x.date));
+const mail = { list: null, at: 0, busy: false, err: null, days: 60, labelId: null };
+let mcpP = null;
+const getMcp = () => (mcpP ??= (window.claude && claude.use ? claude.use('mcp') : Promise.resolve(null)).catch(() => null));
+async function gm(tool, input) { const m = await getMcp(); if (!m) throw { code: 'not_granted' }; const r = await m.callTool(GM, tool, input, { cache: false }); return r.payload; }
+const gmErr = e => {
+  const c = e && e.code;
+  if (c === 'needs_reauth') return 'Η σύνδεση με το Gmail έληξε. Σύνδεσέ το ξανά στο Claude: Ρυθμίσεις → Connectors.';
+  if (c === 'server_not_connected' || c === 'server_not_found') return 'Το Gmail δεν είναι συνδεδεμένο στο Claude. Πρόσθεσέ το από Ρυθμίσεις → Connectors.';
+  if (c === 'not_in_manifest' || c === 'consent_required') return 'Δεν δόθηκε άδεια για το Gmail σε αυτή τη σελίδα. Πάτα ξανά «Έλεγχος» και επίλεξε «Allow».';
+  if (c === 'selection_required') return 'Έχεις περισσότερα από ένα Gmail στο Claude· διάλεξε ποιο θα χρησιμοποιηθεί όταν σε ρωτήσει.';
+  if (c === 'not_granted' || c === 'capability_disabled' || c === 'capability_removed') return 'Η σύνδεση με το Gmail δεν είναι διαθέσιμη σε αυτή την προβολή (ανοίγει μόνο μέσα στο Claude).';
+  if (c === 'server_unavailable' || c === 'upstream_error') return 'Το Gmail δεν απάντησε. Δοκίμασε ξανά σε λίγο.';
+  return 'Σφάλμα Gmail' + (e && e.message ? ': ' + e.message : '');
+};
+const mailQuery = days => `(${MAIL_KEYS.map(k => /\s/.test(k) ? `"${k}"` : k).join(' OR ')} OR label:${GM_LABEL}) newer_than:${days}d -in:sent -in:chats`;
+const httpsOnly = u => typeof u === 'string' && /^https:\/\//.test(u) ? u : '';
+function mailFromThread(t) {
+  const m = (t.messages || [])[0] || {};
+  const dn = ((m.addressDisplayNames || []).find(x => x.emailAddress === m.sender) || {}).displayName || '';
+  return { id: t.id, from: (dn || m.sender || '').replace(/\s*\(.*?\)\s*/g, ' ').trim() || '—', addr: m.sender || '', subj: m.subject || '(χωρίς θέμα)', snippet: m.snippet || '',
+    date: m.date ? iso(new Date(m.date)) : today(), labels: m.labelIds || [], url: httpsOnly(t.viewUrl || m.viewUrl) };
 }
-const pick2 = (r, a) => a[Math.floor(r() * a.length)];
+async function mailEnsureLabel() {
+  if (mail.labelId) return mail.labelId;
+  const L = await gm('list_labels', {}), f = ((L && L.labels) || []).find(x => x.name === GM_LABEL || x.displayName === GM_LABEL);
+  if (f) return (mail.labelId = f.labelId || f.id);
+  const c = await gm('create_label', { displayName: GM_LABEL }); return (mail.labelId = (c && (c.labelId || c.id || (c.label || {}).labelId || (c.label || {}).id)) || null);
+}
+async function mailFetch() {
+  if (mail.busy) return; mail.busy = true; mail.err = null; mailRender();
+  try {
+    const out = []; let token = '';
+    for (let page = 0; page < 4; page++) {
+      const r = await gm('search_threads', { query: mailQuery(mail.days), pageSize: 50, view: 'THREAD_VIEW_SUMMARY', ...(token ? { pageToken: token } : {}) });
+      ((r && r.threads) || []).forEach(t => out.push(mailFromThread(t)));
+      token = r && r.nextPageToken; if (!token) break;
+    }
+    mail.list = out.sort((x, y) => y.date.localeCompare(x.date)); mail.at = Date.now();
+    mailRender(); mailLabelNew();
+  } catch (e) { mail.err = gmErr(e); }
+  mail.busy = false; mailRender();
+}
+/* Τα νέα (χωρίς την ετικέτα) μπαίνουν στον φάκελο «Τιμολόγια» του Gmail */
+async function mailLabelNew() {
+  try {
+    const id = await mailEnsureLabel(); if (!id) return;
+    const todo = (mail.list || []).filter(m => !m.labels.includes(id) && !(mailDoc().lab || {})[m.id]).slice(0, 50); if (!todo.length) return;
+    const done = {};
+    for (const m of todo) { try { await gm('label_thread', { threadId: m.id, labelIds: [id] }); done[m.id] = 1; m.labels.push(id); } catch (e) { if (e && !e.retryable) break; } }
+    if (Object.keys(done).length) { commit([M('meta/mail', { lab: done })]); toast(`📁 ${Object.keys(done).length} email μπήκαν στον φάκελο «${GM_LABEL}» του Gmail`); }
+  } catch (e) { /* η ετικέτα είναι δευτερεύουσα: η λίστα μένει όπως είναι */ }
+}
 function mailModal() {
   ui.mailTab ??= 'new';
-  const accs = mailAccounts();
-  openModal(`<div id="mailBox"><div class="flex items-start justify-between gap-3 mb-1"><h3 class="text-lg font-bold">Εισερχόμενα τιμολόγια <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
+  openModal(`<div id="mailBox"><div class="flex items-start justify-between gap-3 mb-1"><h3 class="text-lg font-bold">Εισερχόμενα τιμολόγια</h3>
       <button class="text-slate-400 hover:text-slate-900 text-xl leading-none" aria-label="Κλείσιμο" onclick="closeModal()">×</button></div>
-    <p class="text-xs text-slate-500 mb-4">Δοκιμαστική λειτουργία με εικονικά email· δεν γίνεται σύνδεση με το Gmail.</p>
+    <p class="text-xs text-slate-500 mb-4">Από το Gmail που έχεις συνδέσει στο Claude. Για τα άλλα email σου, βάλε αυτόματη προώθηση των τιμολογίων σε αυτό.</p>
     <div class="flex flex-wrap items-center gap-2 mb-4">
-      ${accs.map(a => `<span class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-sm">${esc(a.email)}<button class="text-slate-300 hover:text-rose-600" aria-label="Αποσύνδεση" onclick="mailDelAcc('${a.id}')">✕</button></span>`).join('')}
-      ${accs.length < MAIL_MAX ? `<button class="btn btn-ghost !py-1 !px-2.5 !text-sm" onclick="mailAddAcc()">＋ Σύνδεση λογαριασμού</button>` : ''}
-    </div>
+      <select class="inp !w-auto !py-1.5" onchange="mail.days=+this.value;mailFetch()">${[[30, 'Τελευταίες 30 μέρες'], [60, 'Τελευταίες 60 μέρες'], [180, 'Τελευταίοι 6 μήνες']].map(([d, l]) => `<option value="${d}" ${mail.days === d ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="btn btn-primary !py-1.5" onclick="mailFetch()">↻ Έλεγχος email</button><span id="mailAt" class="text-xs text-slate-400"></span></div>
     <div id="mailList"></div>
     <details class="mt-4 text-xs text-slate-500"><summary class="cursor-pointer select-none list-none"><span class="arr">▸</span> Πώς βρίσκονται</summary>
-      <p class="mt-2">Αναζήτηση σε όλους τους λογαριασμούς για: ${MAIL_KEYS.map(esc).join(', ')}, και για συνημμένα PDF. Στην πραγματική σύνδεση μπαίνουν και σε φάκελο «Τιμολόγια» μέσα στο Gmail.</p></details></div>`, true);
-  mailRender();
+      <p class="mt-2">Αναζήτηση για: ${MAIL_KEYS.map(esc).join(', ')}. Τα νέα μπαίνουν αυτόματα στην ετικέτα «${GM_LABEL}» του Gmail. Η εφαρμογή μόνο διαβάζει και βάζει ετικέτα· δεν σβήνει και δεν στέλνει τίποτα.</p></details></div>`, true);
+  if (!mail.list && !mail.busy) mailFetch(); else mailRender();
 }
 function mailRender() {
   const el = $('#mailList'); if (!el) return;
-  if (!mailAccounts().length) { el.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Σύνδεσε έως 3 λογαριασμούς Gmail για να εμφανιστούν τα τιμολόγια που έρχονται.</div>'; return; }
-  const all = mailDemoMsgs(), grp = { new: all.filter(m => !mailSt(m.id)), done: all.filter(m => (mailSt(m.id) || {}).s === 'done'), ign: all.filter(m => (mailSt(m.id) || {}).s === 'ign') };
+  const at = $('#mailAt'); if (at) at.textContent = mail.busy ? 'Έλεγχος…' : mail.at ? 'ενημέρωση ' + new Date(mail.at).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }) : '';
+  if (mail.err) { el.innerHTML = `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">${esc(mail.err)}</div>`; return; }
+  if (!mail.list) { el.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Φόρτωση από το Gmail… (την πρώτη φορά το Claude θα σου ζητήσει άδεια)</div>'; return; }
+  const all = mail.list, grp = { new: all.filter(m => !mailSt(m.id)), done: all.filter(m => (mailSt(m.id) || {}).s === 'done'), ign: all.filter(m => (mailSt(m.id) || {}).s === 'ign') };
   const tab = (k, l) => `<button class="px-3 py-1.5 rounded-md text-sm font-medium ${ui.mailTab === k ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-900'}" onclick="ui.mailTab='${k}';mailRender()">${l} <span class="text-slate-400">${grp[k].length}</span></button>`;
-  const many = mailAccounts().length > 1;
   const row = m => { const st = mailSt(m.id);
     return `<div class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 py-2.5 border-t border-slate-100 text-sm">
       <span class="w-20 shrink-0 tabular-nums text-slate-500">${dmy(m.date)}</span>
-      <span class="min-w-0 flex-1"><span class="block truncate font-medium">${esc(m.from)}</span><span class="block truncate text-xs text-slate-500">${esc(m.subj)}${many ? ' · ' + esc(m.acc) : ''}</span></span>
-      <button class="text-xs text-slate-600 underline whitespace-nowrap" onclick="mailOpen('${m.id}')">${m.kind === 'pdf' ? '📎 PDF' : '🔗 Link'}</button>
-      ${st ? `<button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${m.id}',null)">Επαναφορά</button>`
-        : `<button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="mailRegister('${m.id}')">Καταχώριση</button><button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${m.id}','ign')">Αγνόηση</button>`}
+      <span class="min-w-0 flex-1"><span class="block truncate font-medium">${esc(m.from)}</span><span class="block truncate text-xs text-slate-500">${esc(m.subj)}</span></span>
+      ${m.url ? `<a class="text-xs text-slate-600 underline whitespace-nowrap" href="${esc(m.url)}" target="_blank" rel="noopener">Άνοιγμα ↗</a>` : ''}
+      ${st ? `<button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${esc(m.id)}',null)">Επαναφορά</button>`
+        : `<button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="mailRegister('${esc(m.id)}')">Καταχώριση</button><button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${esc(m.id)}','ign')">Αγνόηση</button>`}
     </div>`; };
   const list = grp[ui.mailTab];
   el.innerHTML = `<div class="inline-flex gap-1 p-1 rounded-lg bg-slate-100 mb-2">${tab('new', 'Νέα')}${tab('done', 'Καταχωρημένα')}${tab('ign', 'Αγνοημένα')}</div>
     <div class="rounded-xl border border-slate-200 max-h-[50vh] overflow-y-auto">${list.length ? list.map(row).join('') : '<div class="px-4 py-6 text-center text-sm text-slate-400">Τίποτα εδώ.</div>'}</div>`;
 }
-function mailAddAcc() {
-  openModal(`<h3 class="text-lg font-bold mb-1">Σύνδεση λογαριασμού Gmail <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
-    <p class="text-xs text-slate-500 mb-4">Στην πραγματική έκδοση εδώ ανοίγει η σύνδεση της Google (μόνο ανάγνωση). Στο demo γράψε απλώς τη διεύθυνση.</p>
-    <form class="space-y-4" onsubmit="mailSaveAcc(event)"><input id="maEmail" type="email" class="inp" required placeholder="π.χ. grafeio@gmail.com">
-      <div class="flex gap-2 justify-end"><button type="button" class="btn btn-ghost" onclick="mailModal()">Πίσω</button><button class="btn btn-primary">Σύνδεση</button></div></form>`);
-  setTimeout(() => $('#maEmail') && $('#maEmail').focus(), 50);
-}
-function mailSaveAcc(e) {
-  e.preventDefault();
-  const email = $('#maEmail').value.trim().toLowerCase();
-  if (mailAccounts().some(a => a.email === email)) { toast('Ο λογαριασμός είναι ήδη συνδεδεμένος', 'warn'); return mailModal(); }
-  if (mailAccounts().length >= MAIL_MAX) return mailModal();
-  commit([M('meta/mail', { accounts: { [uid()]: { email } } })]); mailModal(); toast(`✓ Συνδέθηκε: ${email}`);
-}
-function mailDelAcc(id) { commit([M('meta/mail', { accounts: { [id]: null } })]); mailModal(); }
 function mailSet(id, s, inv) { commit([M('meta/mail', { st: { [id]: s ? { s, inv: inv || '' } : null } })]); mailRender(); }
-function mailOpen(id) { const m = mailDemoMsgs().find(x => x.id === id); toast(m && m.kind === 'pdf' ? `Στην πραγματική έκδοση το ${m.file} ανοίγει σε νέο tab` : 'Στην πραγματική έκδοση το link του παρόχου ανοίγει σε νέο tab', 'warn'); }
-/* Καταχώριση από email: προσυμπληρώνει προμηθευτή, ημερομηνία, αριθμό· τα υπόλοιπα από το PDF */
+/* Προμηθευτής από τον αποστολέα: όνομα ή domain του email που ταιριάζει με γνωστό προμηθευτή */
+function mailGuessSup(m) {
+  const n = norm(m.from), dom = (m.addr.split('@')[1] || '').toLowerCase();
+  const byName = state.suppliers.find(x => { const k = norm(x.name); return k.length > 3 && (n.includes(k) || k.includes(n)); });
+  const byMail = dom && state.suppliers.find(x => splitEmails(x.emails).some(e => e.endsWith('@' + dom)));
+  return (byMail || byName || {}).name || m.from;
+}
 function mailRegister(id) {
-  const m = mailDemoMsgs().find(x => x.id === id); if (!m) return;
-  const known = state.suppliers.find(sp => norm(sp.name) === norm(m.sup));
+  const m = (mail.list || []).find(x => x.id === id); if (!m) return;
   const opts = `<option value="">— Επίλεξε έργο —</option><option value="${OFFICE}">Γραφείο</option>` + projSorted().map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-  openModal(`<h3 class="text-lg font-bold mb-1">Καταχώριση από email <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
-    <p class="text-xs text-slate-500 mb-4 truncate">${esc(m.subj)}</p>
-    <form class="space-y-3.5" onsubmit="mailSave(event,'${id}')">
+  openModal(`<h3 class="text-lg font-bold mb-1">Καταχώριση από email</h3>
+    <p class="text-xs text-slate-500 mb-1 truncate">${esc(m.subj)}</p>
+    ${m.url ? `<p class="mb-4"><a class="text-xs underline text-slate-600" href="${esc(m.url)}" target="_blank" rel="noopener">Άνοιγμα του email στο Gmail ↗</a></p>` : '<div class="mb-4"></div>'}
+    <form class="space-y-3.5" onsubmit="mailSave(event,'${esc(id)}')">
       <div class="grid grid-cols-2 gap-3">
         <div class="min-w-0"><label class="lbl" for="mlDate">Ημερομηνία</label>${dateField('mlDate', m.date)}</div>
-        <div class="min-w-0"><label class="lbl" for="mlNo">Αρ. τιμολογίου</label><input id="mlNo" class="inp" value="${esc(m.no)}"></div></div>
-      <div><label class="lbl" for="mlSup">Προμηθευτής</label><input id="mlSup" class="inp" required value="${esc(known ? known.name : m.sup)}"></div>
+        <div class="min-w-0"><label class="lbl" for="mlNo">Αρ. τιμολογίου</label><input id="mlNo" class="inp"></div></div>
+      <div><label class="lbl" for="mlSup">Προμηθευτής</label><input id="mlSup" class="inp" required value="${esc(mailGuessSup(m))}"></div>
       <div class="grid grid-cols-2 gap-3">
         <div class="min-w-0"><label class="lbl" for="mlAmt">Καθαρή αξία (€)</label><input id="mlAmt" class="inp" inputmode="decimal" required placeholder="0,00"></div>
         <div class="min-w-0"><label class="lbl" for="mlType">Είδος</label><select id="mlType" class="inp" onchange="$('#mlCatBox').classList.toggle('hidden',this.value==='mat')"><option value="mat">Υλικά</option><option value="oth">Άλλα</option></select></div></div>
