@@ -127,6 +127,10 @@
         <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
         <span class="whitespace-nowrap">Αρχεία</span>
       </button>
+      <button class="nav-btn" data-nav="email" onclick="go('email')">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+        <span class="whitespace-nowrap">Email</span>
+      </button>
       <button class="nav-btn relative" data-nav="notif" onclick="go('notif')">
         <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
         <span class="whitespace-nowrap md:hidden">Ειδοπ.</span><span class="whitespace-nowrap hidden md:inline">Ειδοποιήσεις</span>
@@ -361,7 +365,7 @@ function rebuild0() {
     })
     .sort((a, b) => a.created - b.created || a.name.localeCompare(b.name, 'el'));
   const suppliers = Object.entries(items('meta/suppliers')).filter(([, v]) => v && v.name)
-    .map(([id, v]) => ({ id, name: String(v.name) }));
+    .map(([id, v]) => ({ id, name: String(v.name), emails: String(v.emails || '') }));
   const cars = Object.entries(items('meta/cars')).filter(([, v]) => v && v.plate)
     .map(([id, v]) => ({ id, brand: v.brand || '', model: v.model || '', plate: v.plate, created: v.created || 0 })).sort((a, b) => a.created - b.created);
   const carExp = [];
@@ -582,7 +586,7 @@ function docsFromState(st) {
   const out = {
     'meta/projects': { items: Object.fromEntries(st.projects.map(p => [p.id, { name: p.name, addr: p.addr || '', client: p.client || '', color: p.color, contract: p.contract || null, transport: p.transport || null, hidden: !!p.hidden }])) },
     'meta/workers': { items: Object.fromEntries(st.workers.map((w, i) => [w.id, workerBody({ ...w, created: w.created || Date.now() + i })])) },
-    'meta/suppliers': { items: Object.fromEntries((st.suppliers || []).filter(s => s.name).map(s => [validId(s.id) ? s.id : uid(), { name: s.name }])) },
+    'meta/suppliers': { items: Object.fromEntries((st.suppliers || []).filter(s => s.name).map(s => [validId(s.id) ? s.id : uid(), { name: s.name, emails: s.emails || '' }])) },
     'meta/customers': { items: Object.fromEntries((st.customers || []).filter(s => s.name).map(s => [validId(s.id) ? s.id : uid(), { name: s.name }])) },
   };
   out['meta/cars'] = { items: Object.fromEntries((st.cars || []).map((c, i) => [c.id, { brand: c.brand || '', model: c.model || '', plate: c.plate, created: c.created || Date.now() + i }])) };
@@ -789,6 +793,7 @@ function render() {
   if (ui.view === 'labor') { m.innerHTML = laborHTML(); renderWorkers(); renderLaborSummary(); }
   if (ui.view === 'data') { m.innerHTML = dataHTML(); renderDataCounts(); renderAccess(); }
   if (ui.view === 'notif') { m.innerHTML = notifHTML(); }
+  if (ui.view === 'email') { m.innerHTML = emailHTML(); renderEmail(); }
   if (ui.view === 'biz') { m.innerHTML = bizHTML(); renderBiz(); }
   if (ui.view === 'files') { m.innerHTML = filesHTML(); if (fileTab() === 'dbx') dbxRender(); }
 }
@@ -910,6 +915,26 @@ function renameSupplier(e) {
   if (norm(ui.invSupplier) === norm(from)) ui.invSupplier = finalName;
   if (norm(ui.supName) === norm(from)) ui.supName = finalName;
   render(); toast(target ? `✓ Ενώθηκε με «${finalName}»` : '✓ Ο προμηθευτής μετονομάστηκε');
+}
+/* Email προμηθευτή: ένα ή περισσότερα, αποθηκεύονται ως κείμενο χωρισμένο με κόμμα */
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+const splitEmails = t => [...new Set(String(t || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+const supEmails = name => [...new Set(state.suppliers.filter(x => norm(x.name) === norm(name)).flatMap(x => splitEmails(x.emails)))];
+function supEmailModal(enc, back) {
+  const name = decodeURIComponent(enc);
+  window._supEmailBack = back || '';
+  openModal(`<h3 class="text-lg font-bold mb-1">Email προμηθευτή</h3><p class="text-sm text-slate-500 mb-4">${esc(name)} · ένα σε κάθε γραμμή</p>
+    <form class="space-y-4" onsubmit="saveSupEmails(event,'${enc}')"><textarea id="seList" class="inp" rows="4" placeholder="π.χ. sales@example.gr&#10;paraggelies@example.gr">${esc(supEmails(name).join('\n'))}</textarea>
+      <div class="flex gap-2 justify-end"><button type="button" class="btn btn-ghost" onclick="closeModal()">Άκυρο</button><button class="btn btn-primary">Αποθήκευση</button></div></form>`);
+  setTimeout(() => $('#seList') && $('#seList').focus(), 50);
+}
+function saveSupEmails(e, enc) {
+  e.preventDefault();
+  const name = decodeURIComponent(enc), list = splitEmails($('#seList').value), bad = list.filter(x => !EMAIL_RE.test(x));
+  if (bad.length) return toast(`Λάθος email: ${bad.join(', ')}`, 'err');
+  const mine = state.suppliers.filter(x => x.id && norm(x.name) === norm(name)), emails = list.join(', ');
+  commit(mine.length ? mine.map((x, i) => opSupplier(x.id, { name: x.name, emails: i ? '' : emails })) : [opSupplier(uid(), { name, emails })]);
+  closeModal(); if (window._supEmailBack === 'email') renderEmail(); else render(); toast('✓ Τα email αποθηκεύτηκαν');
 }
 function removeSupplier(enc) {
   const name = decodeURIComponent(enc);
@@ -1525,6 +1550,220 @@ function mailSave(e, id) {
   const c = { id: uid(), kind: 'exp', date, invNo: $('#mlNo').value.trim(), supName: $('#mlSup').value.trim(), amount, project, etype, cat: etype === 'mat' ? '' : $('#mlCat').value, pay: '', mark: '' };
   const res = saveDoc(c); if (!res) return;
   mailSet(id, 'done', c.id); renderInvTable(); mailModal(); toast(`✓ Καταχωρήθηκε: ${c.supName} · ${fmt.format(amount)}`);
+}
+/* ============ EMAIL: ΖΗΤΗΣΗ ΠΡΟΣΦΟΡΑΣ / ΠΑΡΑΓΓΕΛΙΑ ============
+   Ετοιμάζεις το μήνυμα εδώ και το στέλνεις από το Gmail: αντιγραφή-επικόλληση ή «Άνοιγμα στο Gmail» (νέο μήνυμα έτοιμο).
+   Πρότυπα: meta/emtpl {quote:{subj,body}, order:{subj,body}, sig} · ιστορικό: meta/sent {items:{id:{...}}}.
+   Το «AI» εδώ είναι προσομοίωση με κανόνες (DEMO)· η πραγματική AI ανάγνωση χρειάζεται δικό της κλειδί. */
+const EM_TPL = {
+  quote: { label: 'Ζήτηση προσφοράς', subj: 'Ζήτηση προσφοράς{ έργο}', body: 'Καλησπέρα σας,\n\nΘα θέλαμε να μας στείλετε προσφορά για τα παρακάτω:\n\n{είδη}\n\nΠαρακαλούμε να αναφέρετε τιμή μονάδας, ΦΠΑ, χρόνο παράδοσης και τρόπο πληρωμής.{σημειώσεις}{παράδοση}\n\nΕυχαριστούμε,\n{υπογραφή}' },
+  order: { label: 'Παραγγελία', subj: 'Παραγγελία{ έργο}', body: 'Καλησπέρα σας,\n\nΠαρακαλούμε να μας αποστείλετε τα παρακάτω:\n\n{είδη}\n\nΠαρακαλούμε επιβεβαιώστε τη διαθεσιμότητα και την ημερομηνία παράδοσης.{σημειώσεις}{παράδοση}\n\nΕυχαριστούμε,\n{υπογραφή}' },
+};
+const EM_SIG = 'ΔΥΡΑΣ ΤΕΧΝΙΚΗ ΟΕ';
+const EM_COLS = [['cat', 'Κατηγορία'], ['desc', 'Περιγραφή'], ['qty', 'Ποσότητα'], ['unit', 'Μονάδα'], ['note', 'Σημειώσεις']];
+const emTpl = k => { const d = ((docs['meta/emtpl'] || {})[k]) || {}; return { ...EM_TPL[k], subj: d.subj || EM_TPL[k].subj, body: d.body || EM_TPL[k].body }; };
+const emSig = () => (docs['meta/emtpl'] || {}).sig || EM_SIG;
+const emNew = () => ({ id: uid(), tpl: (ui.em && ui.em.tpl) || 'quote', items: [], free: '', sel: {}, off: {}, mode: 'sep', proj: '', due: '', notes: '', files: [], cat: 'all', q: '', acc: (ui.em && ui.em.acc) || '' });
+/* --- «AI» (προσομοίωση): μονάδες, κατηγορίες, ελεύθερο κείμενο → πίνακας --- */
+const EM_UNITS = [[/^(σακ(ιά|ια|ί|ι|ούλια)?)$/, 'σακιά'], [/^(τόν(ος|οι|ους|ο|ων)?|τον(ος|οι|ους|ο)?|tn|t)$/, 'τόνοι'], [/^(τεμ(άχια|αχια|άχιο|αχιο)?\.?|τμχ\.?|τεμ\.?|pcs)$/, 'τεμ.'],
+  [/^(m2|μ2|m²|μ²|τ\.?μ\.?|τμ)$/, 'm²'], [/^(m3|μ3|m³|μ³|κ\.?μ\.?|κυβ(ικά|ικα)?)$/, 'm³'], [/^(m|μ|μέτρα|μετρα|μέτρο|μετρο|μ\.)$/, 'm'],
+  [/^(kg|κιλά|κιλα|κιλό|κιλο|κ\.?)$/, 'kg'], [/^(λτ\.?|λίτρα|λιτρα|lt|l)$/, 'λτ'], [/^(παλέτ(α|ες)|παλετ(α|ες))$/, 'παλέτες'], [/^(κουτ(ιά|ια|ί|ι))$/, 'κουτιά'], [/^(ρολ(ά|α|ό|ο))$/, 'ρολά'], [/^(βέργ(ες|α)|βεργ(ες|α))$/, 'βέργες']];
+const emUnitKnown = u => { const t = String(u || '').trim().toLowerCase(); return !!t && EM_UNITS.some(([r]) => r.test(t) || r.test(norm(t))); };
+const emUnit = u => { const t = norm(u).replace(/σ$/, 'σ'); if (!t) return ''; const f = EM_UNITS.find(([r]) => r.test(String(u).trim().toLowerCase()) || r.test(t)); return f ? f[1] : String(u).trim(); };
+const EM_CATS = [[/τσιμεντ|σιδερ|σιδηρ|φ\d|τουβλ|αμμο|χαλικ|μπετ|γυψο|δομικ|πλεγμα|καλουπ/, 'Δομικά'], [/σωλην|βαν(α|ες)|υδραυλ|ppr|pvc|σιφων|μπαταρι/, 'Υδραυλικά'],
+  [/καλωδ|πριζ|διακοπτ|λαμπ|φωτιστ|πιν(ακα|ακας)|ηλεκτρ|nyy|nym/, 'Ηλεκτρολογικά'], [/πλακακ|πλακιδ|κολλα|αρμοστοκ/, 'Πλακίδια'], [/χρωμ|ασταρ|βερνικ|στοκο/, 'Χρώματα'],
+  [/ξυλ|κοντρα|μαδερ|σανιδ|osb/, 'Ξυλεία'], [/μονωτ|φελιζολ|πετροβαμβ|στεγανωτ/, 'Μονωτικά'], [/αλουμιν|κουφωμ|τζαμ/, 'Αλουμίνια']];
+const emCat = d => { const t = norm(d); const f = EM_CATS.find(([r]) => r.test(t)); return f ? f[1] : 'Λοιπά'; };
+const cap1 = t => { t = String(t || '').trim().replace(/\s+/g, ' '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
+const qtyStr = v => { const n = parseDec(v); return isFinite(n) ? String(r2(n)).replace('.', ',') : String(v || '').trim(); };
+function emParseLine(line) {
+  let t = line.trim().replace(/^[-•*·\d]+[.)]\s+/, ''); if (!t) return null;
+  let qty = '', unit = '', desc = t;
+  let m = t.match(/^(\d+(?:[.,]\d+)?)\s*([^\s\d][^\s]*)?\s+(.+)$/);
+  if (m) { qty = m[1]; const u = m[2] ? emUnit(m[2]) : ''; if (m[2] && emUnitKnown(m[2])) { unit = u; desc = m[3]; } else { unit = ''; desc = (m[2] ? m[2] + ' ' : '') + m[3]; } }
+  else if ((m = t.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*([^\s\d][^\s]*)?$/)) && (!m[3] || emUnitKnown(m[3]))) { desc = m[1]; qty = m[2]; unit = m[3] ? emUnit(m[3]) : ''; }
+  desc = desc.replace(/^(από|απο)\s+/i, '');
+  return { cat: emCat(desc), desc: cap1(desc), qty: qty ? qtyStr(qty) : '', unit, note: '' };
+}
+function emFromText(text) {
+  const lines = String(text).split(/\r?\n/).filter(l => l.trim());
+  if (lines.some(l => l.includes('\t'))) {   // επικόλληση από Excel
+    const rows = lines.map(l => l.split('\t'));
+    if (rows[0] && /κατηγορ|περιγραφ|ποσοτ/i.test(rows[0].join(' '))) rows.shift();
+    return rows.map(r => r.length >= 5 ? { cat: r[0], desc: r[1], qty: r[2], unit: r[3], note: r[4] } : r.length >= 3 ? { cat: '', desc: r[0], qty: r[1], unit: r[2] || '', note: r[3] || '' } : emParseLine(r.join(' ')))
+      .filter(x => x && String(x.desc || '').trim()).map(x => ({ cat: String(x.cat || '').trim(), desc: String(x.desc).trim(), qty: String(x.qty ?? '').trim(), unit: String(x.unit || '').trim(), note: String(x.note || '').trim() }));
+  }
+  return lines.flatMap(l => l.split(/;|,(?!\d)/)).map(emParseLine).filter(Boolean);
+}
+function emTidy() {
+  const E = ui.em, merged = [];
+  E.items.filter(r => String(r.desc || '').trim()).forEach(r => {
+    const x = { cat: cap1(r.cat) || emCat(r.desc), desc: cap1(r.desc), qty: qtyStr(r.qty), unit: emUnit(r.unit), note: cap1(r.note) };
+    const same = merged.find(y => norm(y.desc) === norm(x.desc) && y.unit === x.unit && !y.note && !x.note);
+    if (same && isFinite(parseDec(same.qty)) && isFinite(parseDec(x.qty))) same.qty = qtyStr(parseDec(same.qty) + parseDec(x.qty)); else merged.push(x);
+  });
+  merged.sort((a, b) => a.cat.localeCompare(b.cat, 'el')); E.items = merged; renderEmItems(); renderEmOut(); toast('✓ Ο πίνακας τακτοποιήθηκε');
+}
+function emConvert() {
+  const t = $('#emFree').value; if (!t.trim()) return toast('Γράψε πρώτα τι χρειάζεσαι, π.χ. «50 σακιά τσιμέντο»', 'warn');
+  const rows = emFromText(t); if (!rows.length) return toast('Δεν βρέθηκαν είδη στο κείμενο', 'err');
+  ui.em.items.push(...rows); ui.em.free = ''; $('#emFree').value = ''; renderEmItems(); renderEmOut(); toast(`✓ ${rows.length} ${rows.length === 1 ? 'είδος' : 'είδη'} στον πίνακα`);
+}
+async function emImportFile(inp) {
+  const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
+  try {
+    const X = await loadXlsx(), wb = X.read(await f.arrayBuffer(), { type: 'array' }), sh = wb.Sheets[wb.SheetNames[0]];
+    const rows = X.utils.sheet_to_json(sh, { header: 1, raw: false, defval: '' }).map(r => r.map(c => String(c)).join('\t')).join('\n');
+    const items = emFromText(rows); if (!items.length) return toast('Το αρχείο δεν έχει είδη', 'err');
+    ui.em.items.push(...items); renderEmItems(); renderEmOut(); toast(`✓ ${items.length} είδη από το ${f.name}`);
+  } catch (e) { toast('Το αρχείο δεν διαβάστηκε (' + ((e && e.message) || 'σφάλμα') + ')', 'err'); }
+}
+function emTemplateFile() { downloadFile('ΕργοΛόγιο_είδη.csv', '﻿' + 'Κατηγορία;Περιγραφή;Ποσότητα;Μονάδα;Σημειώσεις\r\nΔομικά;Τσιμέντο Portland;50;σακιά;\r\nΔομικά;Σίδερο Φ12;2;τόνοι;σε βέργες 12 m\r\n', 'text/csv;charset=utf-8'); }
+/* --- κείμενο email --- */
+function emItemsText(items) {
+  const L = items.filter(r => String(r.desc || '').trim()); if (!L.length) return '(δεν έχουν μπει είδη)';
+  const cats = [...new Set(L.map(r => r.cat || ''))], one = cats.length <= 1;
+  return cats.map(c => (one || !c ? '' : c + '\n') + L.filter(r => (r.cat || '') === c).map(r => `• ${r.desc}${r.qty ? ` — ${r.qty}${r.unit ? ' ' + r.unit : ''}` : ''}${r.note ? ` (${r.note})` : ''}`).join('\n')).join('\n\n');
+}
+function emItemsHtml(items) {
+  const L = items.filter(r => String(r.desc || '').trim()); if (!L.length) return '';
+  const td = 'style="border:1px solid #cbd5e1;padding:4px 8px"';
+  return `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><tr>${EM_COLS.map(([, l]) => `<th ${td} align="left">${l}</th>`).join('')}</tr>${L.map(r => `<tr>${EM_COLS.map(([k]) => `<td ${td}>${esc(r[k] || '')}</td>`).join('')}</tr>`).join('')}</table>`;
+}
+function emCompose(html) {
+  const E = ui.em, T = emTpl(E.tpl), p = E.proj ? proj(E.proj) : null;
+  const dl = [p && p.id !== OFFICE ? `Έργο: ${p.name}` : '', p && p.addr ? `Διεύθυνση παράδοσης: ${p.addr}` : '', E.due ? `Επιθυμητή παράδοση: ${dmy(E.due)}` : ''].filter(Boolean).join('\n');
+  const fill = (t, items) => t.replace('{ έργο}', p && p.id !== OFFICE ? ' – ' + p.name : '').replace('{έργο}', p ? p.name : '')
+    .replace('{σημειώσεις}', E.notes.trim() ? '\n\n' + E.notes.trim() : '').replace('{παράδοση}', dl ? '\n\n' + dl : '').replace('{υπογραφή}', emSig()).replace('{είδη}', items);
+  const subj = fill(T.subj, ''), text = fill(T.body, emItemsText(E.items));
+  if (!html) return { subj, text };
+  const tbl = emItemsHtml(E.items), parts = T.body.split('{είδη}');
+  const h = s2 => esc(fill(s2, '')).replace(/\n/g, '<br>');
+  return { subj, text, html: `<div style="font-family:Arial,sans-serif;font-size:14px">${h(parts[0])}${tbl || esc('(δεν έχουν μπει είδη)')}${h(parts.slice(1).join(''))}</div>` };
+}
+const emRecipients = () => Object.keys(ui.em.sel).filter(n => ui.em.sel[n]).map(n => ({ name: n, emails: supEmails(n).filter(x => !ui.em.off[n + '|' + x]) }));
+const gmailUrl = ({ to = [], bcc = [], subj, text }) => {
+  const q = new URLSearchParams({ view: 'cm', fs: '1' }); if (ui.em.acc) q.set('authuser', ui.em.acc);
+  if (to.length) q.set('to', to.join(',')); if (bcc.length) q.set('bcc', bcc.join(',')); q.set('su', subj); q.set('body', text);
+  return 'https://mail.google.com/mail/?' + q.toString();
+};
+/* --- οθόνη --- */
+function emailHTML() {
+  ui.em ??= emNew();
+  return pageHeader('Email', 'Ζήτηση προσφοράς ή παραγγελία σε προμηθευτές· ετοιμάζεις εδώ, στέλνεις από το Gmail',
+      `<button class="btn btn-ghost" onclick="ui.em=emNew();render()">Νέο μήνυμα</button>`) + `
+    <div class="grid xl:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
+      <div class="space-y-6 min-w-0">
+        <section class="card p-5 fade-in" id="emHead"></section>
+        <section class="card fade-in"><div class="px-5 pt-4 flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold">Είδη</h3>
+            <div class="flex flex-wrap gap-2 text-sm"><label class="btn btn-ghost !py-1 !px-2.5 !text-xs cursor-pointer">📊 Από Excel<input type="file" hidden accept=".xlsx,.xls,.csv" onchange="emImportFile(this)"></label>
+              <button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="emTemplateFile()">Πρότυπο Excel</button>
+              <button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="emTidy()">✨ Τακτοποίηση <span class="text-[10px] text-slate-400">DEMO</span></button></div></div>
+          <div class="px-5 pt-3"><textarea id="emFree" class="inp" rows="2" placeholder="Γράψε ελεύθερα ή επικόλλησε από Excel, π.χ. «50 σακιά τσιμέντο, 2 τόνους σίδερο Φ12, 30 m² πλακάκια»" oninput="ui.em.free=this.value">${esc(ui.em.free)}</textarea>
+            <button class="btn btn-primary !py-1.5 mt-2" onclick="emConvert()">✨ Μετατροπή σε πίνακα <span class="text-[10px] font-bold opacity-60">DEMO</span></button></div>
+          <div id="emItems" class="pt-3"></div></section>
+        <section class="card p-5 fade-in" id="emRec"></section>
+        <section class="card p-5 fade-in" id="emEnd"></section>
+      </div>
+      <section class="card fade-in xl:sticky xl:top-6" id="emOut"></section>
+    </div>
+    <section class="card mt-6 fade-in" id="emHist"></section>`;
+}
+function renderEmail() { renderEmHead(); renderEmItems(); renderEmRec(); renderEmEnd(); renderEmOut(); renderEmHist(); }
+function renderEmHead() {
+  const el = $('#emHead'); if (!el) return; const E = ui.em;
+  el.innerHTML = `<div class="inline-flex gap-1 p-1 rounded-lg bg-slate-100">${Object.keys(EM_TPL).map(k => `<button class="px-3 py-1.5 rounded-md text-sm font-medium ${E.tpl === k ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-900'}" onclick="ui.em.tpl='${k}';renderEmHead();renderEmOut()">${EM_TPL[k].label}</button>`).join('')}</div>
+    <details class="mt-3 text-sm"><summary class="cursor-pointer select-none list-none text-slate-500 hover:text-slate-900"><span class="arr">▸</span> Επεξεργασία προτύπου</summary>
+      <div class="mt-3 space-y-3"><div><label class="lbl" for="etSubj">Θέμα</label><input id="etSubj" class="inp" value="${esc(emTpl(E.tpl).subj)}"></div>
+        <div><label class="lbl" for="etBody">Κείμενο</label><textarea id="etBody" class="inp font-mono !text-xs" rows="9">${esc(emTpl(E.tpl).body)}</textarea></div>
+        <div><label class="lbl" for="etSig">Υπογραφή (όλα τα πρότυπα)</label><textarea id="etSig" class="inp" rows="2">${esc(emSig())}</textarea></div>
+        <p class="text-xs text-slate-500">Κενά που συμπληρώνονται: {είδη} · {σημειώσεις} · {παράδοση} · {υπογραφή} · {έργο}</p>
+        <div class="flex gap-2"><button class="btn btn-primary !py-1.5" onclick="emSaveTpl()">Αποθήκευση προτύπου</button><button class="btn btn-ghost !py-1.5" onclick="emResetTpl()">Αρχικό</button></div></div></details>`;
+}
+function emSaveTpl() {
+  const k = ui.em.tpl, body = $('#etBody').value; if (!body.includes('{είδη}')) return toast('Το κείμενο πρέπει να έχει το {είδη}', 'err');
+  commit([M('meta/emtpl', { [k]: { subj: $('#etSubj').value.trim() || EM_TPL[k].subj, body }, sig: $('#etSig').value.trim() || EM_SIG })]); renderEmOut(); toast('✓ Το πρότυπο αποθηκεύτηκε');
+}
+function emResetTpl() { commit([M('meta/emtpl', { [ui.em.tpl]: null })]); renderEmHead(); renderEmOut(); toast('Επανήλθε το αρχικό πρότυπο', 'warn'); }
+function renderEmItems() {
+  const el = $('#emItems'); if (!el) return; const L = ui.em.items;
+  const cell = (i, k, cls = '') => `<input class="w-full bg-transparent px-2 py-1.5 rounded focus:bg-white focus:outline focus:outline-amber-400 ${cls}" value="${esc(L[i][k] || '')}" aria-label="${EM_COLS.find(c => c[0] === k)[1]}" oninput="ui.em.items[${i}].${k}=this.value;renderEmOut()">`;
+  el.innerHTML = L.length ? `<div class="overflow-x-auto"><table class="tbl w-full min-w-[560px]"><thead><tr>${EM_COLS.map(([k, l]) => `<th class="${k === 'qty' ? 'w-24' : k === 'unit' ? 'w-24' : ''}">${l}</th>`).join('')}<th class="w-8"></th></tr></thead>
+      <tbody>${L.map((r, i) => `<tr>${EM_COLS.map(([k]) => `<td class="!p-0.5">${cell(i, k, k === 'qty' ? 'text-right tabular-nums' : '')}</td>`).join('')}<td class="!p-0 text-center"><button class="text-slate-300 hover:text-rose-600 p-1" aria-label="Διαγραφή γραμμής" onclick="ui.em.items.splice(${i},1);renderEmItems();renderEmOut()">✕</button></td></tr>`).join('')}</tbody></table></div>
+      <div class="px-5 py-3"><button class="text-sm font-semibold text-slate-600 hover:text-slate-900" onclick="ui.em.items.push({cat:'',desc:'',qty:'',unit:'',note:''});renderEmItems()">＋ Γραμμή</button></div>`
+    : `<div class="px-5 pb-5 text-sm text-slate-400">Ο πίνακας είναι άδειος. Γράψε παραπάνω, φέρε Excel ή <button class="underline hover:text-slate-900" onclick="ui.em.items.push({cat:'',desc:'',qty:'',unit:'',note:''});renderEmItems()">πρόσθεσε γραμμή</button>.</div>`;
+}
+function renderEmRec() {
+  const el = $('#emRec'); if (!el) return; const E = ui.em, cats = supplierCats(), q = norm(E.q);
+  const pool = (E.cat === 'all' ? cats.flatMap(c => c.sups) : (cats.find(c => c.name === E.cat) || { sups: [] }).sups)
+    .filter((x, i, a) => a.findIndex(y => norm(y.name) === norm(x.name)) === i).filter(x => !q || norm(x.name).includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'el'));
+  const chosen = emRecipients();
+  el.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="font-bold">Παραλήπτες <span class="text-sm font-normal text-slate-400">${chosen.length}</span></h3>
+      <div class="inline-flex gap-1 p-1 rounded-lg bg-slate-100 text-sm">${[['sep', 'Ξεχωριστά σε κάθε έναν'], ['bcc', 'Κρυφή κοινοποίηση']].map(([k, l]) => `<button class="px-2.5 py-1 rounded-md font-medium ${E.mode === k ? 'bg-white shadow text-slate-900' : 'text-slate-500'}" onclick="ui.em.mode='${k}';renderEmRec();renderEmOut()">${l}</button>`).join('')}</div></div>
+    <div class="flex flex-wrap gap-2 mb-2"><select class="inp !w-auto !py-1.5" onchange="ui.em.cat=this.value;renderEmRec()"><option value="all">Όλες οι κατηγορίες</option>${cats.map(c => `<option ${E.cat === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <input class="inp flex-1 min-w-[140px] !py-1.5" placeholder="🔍 Προμηθευτής…" value="${esc(E.q)}" oninput="ui.em.q=this.value;clearTimeout(window._emq);window._emq=setTimeout(()=>{renderEmRec();const i=$('#emRec input.inp');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)"></div>
+    <div class="rounded-lg border border-slate-200 max-h-72 overflow-y-auto">${pool.map(x => { const on = !!E.sel[x.name], em = supEmails(x.name);
+      return `<div class="px-3 py-2 border-b border-slate-100 last:border-0 text-sm"><label class="flex items-center gap-2.5 cursor-pointer"><input type="checkbox" class="accent-slate-900 w-4 h-4" ${on ? 'checked' : ''} onchange="ui.em.sel[this.dataset.n]=this.checked;renderEmRec();renderEmOut()" data-n="${esc(x.name)}">
+          <span class="flex-1 min-w-0 truncate ${on ? 'font-semibold' : ''}">${esc(x.name)}</span>${em.length ? `<span class="text-xs text-slate-400">${em.length} email</span>` : `<button class="text-xs text-amber-700 underline" onclick="event.preventDefault();supEmailModal('${encodeURIComponent(x.name)}','email')">＋ email</button>`}</label>
+        ${on && em.length > 1 ? `<div class="pl-7 pt-1 flex flex-wrap gap-x-4 gap-y-1">${em.map(m => `<label class="inline-flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" class="accent-slate-900" ${E.off[x.name + '|' + m] ? '' : 'checked'} onchange="ui.em.off[this.dataset.k]=!this.checked;renderEmOut()" data-k="${esc(x.name + '|' + m)}">${esc(m)}</label>`).join('')}</div>` : ''}</div>`; }).join('') || '<div class="p-4 text-sm text-slate-400">Κανένας προμηθευτής.</div>'}</div>`;
+}
+function renderEmEnd() {
+  const el = $('#emEnd'); if (!el) return; const E = ui.em;
+  el.innerHTML = `<h3 class="font-bold mb-3">Στο τέλος του email <span class="text-sm font-normal text-slate-400">(προαιρετικά)</span></h3>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div class="min-w-0"><label class="lbl" for="emProj">Έργο / διεύθυνση παράδοσης</label><select id="emProj" class="inp" onchange="ui.em.proj=this.value;renderEmOut()"><option value="">— Κανένα —</option>${projSorted().map(p => `<option value="${p.id}" ${E.proj === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="min-w-0"><label class="lbl" for="emDue">Επιθυμητή παράδοση</label>${dateField('emDue', E.due, 'emSetDue')}</div></div>
+    <div class="mt-3"><label class="lbl" for="emNotes">Σημειώσεις</label><textarea id="emNotes" class="inp" rows="2" placeholder="π.χ. Παράδοση με γερανοφόρο, πρωινές ώρες" oninput="ui.em.notes=this.value;renderEmOut()">${esc(E.notes)}</textarea></div>
+    <div class="mt-3"><span class="lbl">Συνημμένα</span><label class="btn btn-ghost !py-1 !px-2.5 !text-xs cursor-pointer">📎 Επιλογή αρχείων<input type="file" hidden multiple onchange="ui.em.files=[...ui.em.files,...[...this.files].map(f=>f.name)];this.value='';renderEmEnd();renderEmOut()"></label>
+      ${E.files.length ? `<div class="flex flex-wrap gap-1.5 mt-2">${E.files.map((f, i) => `<span class="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-xs">${esc(f)}<button class="text-slate-400 hover:text-rose-600" aria-label="Αφαίρεση" onclick="ui.em.files.splice(${i},1);renderEmEnd();renderEmOut()">✕</button></span>`).join('')}</div>` : ''}
+      <p class="text-xs text-slate-400 mt-1">Τα συνημμένα τα σέρνεις εσύ στο μήνυμα του Gmail· εδώ μένουν ως υπενθύμιση.</p></div>`;
+}
+function emSetDue(v) { ui.em.due = v; renderEmOut(); }
+function renderEmOut() {
+  const el = $('#emOut'); if (!el) return; const E = ui.em, c = emCompose(), R = emRecipients(), accs = mailAccounts();
+  const noMail = R.filter(r => !r.emails.length), ready = R.filter(r => r.emails.length), hasItems = E.items.some(r => String(r.desc || '').trim());
+  const go1 = (label, url, rec) => `<a class="btn btn-primary !py-1.5 !text-xs" href="${esc(url)}" target="_blank" rel="noopener" onclick="emLog(${esc(JSON.stringify(rec))})">${label} ↗</a>`;
+  const actions = !R.length ? '<p class="text-sm text-slate-400">Διάλεξε παραλήπτες.</p>'
+    : E.mode === 'bcc' ? `<div class="flex flex-wrap gap-2">${go1('Άνοιγμα στο Gmail', gmailUrl({ bcc: ready.flatMap(r => r.emails), ...c }), ready.map(r => r.name))}<button class="btn btn-ghost !py-1.5 !text-xs" onclick="emCopyAddr()">Αντιγραφή email</button></div>`
+    : `<div class="space-y-1.5">${ready.map(r => `<div class="flex items-center gap-2 text-sm"><span class="flex-1 min-w-0 truncate">${esc(r.name)}<span class="block text-xs text-slate-400 truncate">${esc(r.emails.join(', '))}</span></span>${go1('Gmail', gmailUrl({ to: r.emails, ...c }), [r.name])}</div>`).join('')}</div>`;
+  el.innerHTML = `<div class="px-5 pt-4 pb-3 border-b border-slate-100 flex items-center justify-between gap-2"><h3 class="font-bold">Προεπισκόπηση</h3>
+      <button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="emCopy()">📋 Αντιγραφή κειμένου</button></div>
+    <div class="px-5 py-3 text-sm"><div class="text-xs text-slate-500">Θέμα</div><div class="font-semibold mb-3">${esc(c.subj)}</div>
+      <pre class="whitespace-pre-wrap font-sans text-sm text-slate-800 max-h-80 overflow-y-auto">${esc(c.text)}</pre>
+      ${E.files.length ? `<p class="mt-3 text-xs text-amber-700">📎 Θυμήσου να επισυνάψεις: ${E.files.map(esc).join(', ')}</p>` : ''}</div>
+    <div class="px-5 py-4 border-t border-slate-100 space-y-3">
+      ${accs.length ? `<div class="flex items-center gap-2 text-sm"><span class="text-slate-500">Από</span><select class="inp !w-auto !py-1" onchange="ui.em.acc=this.value;renderEmOut()"><option value="">Τρέχων λογαριασμός Gmail</option>${accs.map(a => `<option ${E.acc === a.email ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}</select></div>` : ''}
+      ${!hasItems ? '<p class="text-xs text-amber-700">Ο πίνακας ειδών είναι άδειος.</p>' : ''}
+      ${noMail.length ? `<p class="text-xs text-amber-700">Χωρίς email: ${noMail.map(r => esc(r.name)).join(', ')}</p>` : ''}
+      ${actions}</div>`;
+}
+function emCopy() {
+  const c = emCompose(true);
+  const plain = () => copyTextPlain(c.subj + '\n\n' + c.text);
+  try {
+    if (navigator.clipboard && window.ClipboardItem) navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([c.html], { type: 'text/html' }), 'text/plain': new Blob([c.text], { type: 'text/plain' }) })])
+      .then(() => toast('✓ Το κείμενο αντιγράφηκε (με πίνακα). Το θέμα: ' + c.subj), plain);
+    else plain();
+  } catch (e) { plain(); }
+}
+function copyTextPlain(t) {
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
+  toast(ok ? '✓ Το κείμενο αντιγράφηκε' : 'Η αντιγραφή δεν επιτράπηκε σε αυτή την προβολή', ok ? 'ok' : 'err');
+}
+function emCopyAddr() { const a = emRecipients().flatMap(r => r.emails).join(', '); if (a) copyTextPlain(a); }
+function emLog(names) {
+  const E = ui.em, c = emCompose(), items = {};
+  names.forEach(n => { items[E.id + '_' + norm(n).replace(/[^a-z0-9α-ω]/g, '').slice(0, 30)] = { date: today(), tpl: E.tpl, subj: c.subj, to: n, proj: E.proj || '', n: E.items.filter(r => String(r.desc || '').trim()).length, mode: E.mode }; });
+  commit([M('meta/sent', { items })]); setTimeout(renderEmHist, 200);
+}
+function renderEmHist() {
+  const el = $('#emHist'); if (!el) return; ui.emHistOpen ??= false;
+  const L = Object.values(((docs['meta/sent'] || {}).items) || {}).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date));
+  el.innerHTML = `<button class="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-slate-50 rounded-2xl" onclick="ui.emHistOpen=!ui.emHistOpen;renderEmHist()">
+      <span class="text-slate-400 w-3 transition-transform ${ui.emHistOpen ? 'rotate-90' : ''}">▸</span><span class="font-bold">Ιστορικό</span><span class="text-sm text-slate-400">${L.length}</span></button>
+    ${ui.emHistOpen ? (L.length ? `<div class="overflow-x-auto pb-2"><table class="tbl w-full"><thead><tr><th>Ημ/νία</th><th>Είδος</th><th>Προς</th><th>Έργο</th><th class="num">Είδη</th></tr></thead><tbody>${L.slice(0, 100).map(x => `<tr><td class="tabular-nums whitespace-nowrap">${dmy(x.date)}</td><td>${esc((EM_TPL[x.tpl] || {}).label || '')}</td><td>${esc(x.to)}</td><td>${x.proj ? esc(proj(x.proj).name) : '—'}</td><td class="num">${x.n}</td></tr>`).join('')}</tbody></table></div>
+      <p class="px-5 pb-4 text-xs text-slate-400">Καταγράφεται όταν πατάς «Άνοιγμα στο Gmail».</p>` : '<p class="px-5 pb-4 text-sm text-slate-400">Δεν έχει σταλεί τίποτα ακόμα.</p>') : ''}`;
 }
 /* ============ ΕΙΚΟΝΑ ΕΠΙΧΕΙΡΗΣΗΣ (DEMO) ============
    Προσομοίωση του myDATA από τα τιμολόγια της εφαρμογής: Έσοδα = πωλήσεις, Έξοδα = αγορές με τιμολόγιο + προς τρίτους
@@ -2296,7 +2535,7 @@ function supplierHTML() {
     <div class="flex flex-wrap items-center gap-4">
       <div class="w-14 h-14 rounded-2xl bg-slate-900 text-white text-lg font-bold flex items-center justify-center shrink-0">${esc(initials(ui.supName))}</div>
       <div class="min-w-0 flex-1"><h1 class="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900" style="text-wrap:balance">${esc(ui.supName)}</h1>
-        <p class="text-sm text-slate-500 mt-0.5">Προμηθευτής</p></div>
+        <p class="text-sm text-slate-500 mt-0.5">Προμηθευτής · ${supEmails(ui.supName).length ? supEmails(ui.supName).map(esc).join(', ') : 'χωρίς email'} <button class="underline hover:text-slate-900" onclick="supEmailModal('${encodeURIComponent(ui.supName)}')">${supEmails(ui.supName).length ? 'αλλαγή' : '＋ email'}</button></p></div>
       <div class="flex gap-2 w-full sm:w-auto">
         <button class="btn btn-ghost flex-1 sm:flex-none" onclick="ui.invKind='exp';ui.invSupplier=ui.supName;ui.invProject='all';ui.invMonth='all';ui.invSearch='';ui.invShow=15;go('invoices')">Στα Τιμολόγια ↗</button>
         <button class="btn btn-ghost" aria-label="Μετονομασία" onclick="renameSupplierModal('${encodeURIComponent(ui.supName)}')">✎</button>
@@ -4314,7 +4553,7 @@ function renderDataCounts() {
   el.innerHTML = chip(state.projects.length, 'έργα') + chip(state.invoices.length, 'τιμολόγια') + chip(state.workers.length, 'εργαζόμενοι') + chip(state.attendance.length, 'ημερομίσθια');
 }
 /* Έγγραφα ρυθμίσεων που μπαίνουν αυτούσια στο αντίγραφο (υπενθυμίσεις, αντιστοιχίες προμηθευτών, πρόσβαση, «το είδα») */
-const BACKUP_EXTRA = ['meta/mail', 'meta/reminders', 'meta/expcats', 'meta/debts', 'meta/supalias', 'meta/links', 'meta/notif', 'meta/access'];
+const BACKUP_EXTRA = ['meta/emtpl', 'meta/sent', 'meta/mail', 'meta/reminders', 'meta/expcats', 'meta/debts', 'meta/supalias', 'meta/links', 'meta/notif', 'meta/access'];
 async function exportBackup(silent) {
   const data = { app: 'ergologio', version: 5, exportedAt: new Date().toISOString(),
     projects: state.projects, workers: state.workers, suppliers: state.suppliers.map(s => ({ name: s.name })),
@@ -4427,7 +4666,7 @@ function parseBackup(text) {
     if (!first && !last) { const parts = String(w.name).trim().split(/\s+/); first = parts.shift() || ''; last = parts.join(' '); }
     return { id, first, last, name: `${first} ${last}`.trim(), role: normRole(w.role),
       payType: w.payType === 'salary' ? 'salary' : 'daily', cost: +w.cost || 0, salary: +w.salary || 0, created: +w.created || Date.now() + i }; });
-  const suppliers = (d.suppliers || []).filter(s => s && s.name).map(s => ({ id: uid(), name: String(s.name).slice(0, 120) }));
+  const suppliers = (d.suppliers || []).filter(s => s && s.name).map(s => ({ id: uid(), name: String(s.name).slice(0, 120), emails: String(s.emails || '').slice(0, 600) }));
   const okDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const invoices = d.invoices.filter(i => i && okDate(i.date) && (pmap[i.project] || i.project === OFFICE)).map(i => ({ id: validId(i.id) ? i.id : uid(), date: i.date,
     invNo: String(i.invNo || '').slice(0, 40), supName: String(i.supName || '').slice(0, 120), amount: r2(+i.amount || 0), project: i.project === OFFICE ? OFFICE : pmap[i.project],
