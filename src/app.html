@@ -1159,7 +1159,7 @@ function invoicesHTML() {
   const tab = (key, label, sub) => `<button class="flex-1 sm:flex-none px-4 py-2.5 rounded-lg text-sm font-semibold transition ${k === key ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-900'}"
       onclick="ui.invKind='${key}';ui.invShow=15;ui.invSupplier='';render()">${label} <span class="font-normal text-xs ${k === key ? 'text-slate-500' : 'text-slate-400'}">· ${sub} (${KIND[key].list().length})</span></button>`;
   return pageHeader('Τιμολόγια', 'Αγορές από προμηθευτές (έξοδα), πωλήσεις σε πελάτες (έσοδα) και τιμολόγια προς τρίτους (έξοδα) ανά έργο',
-    `${k === 'exp' ? '<button class="btn btn-ghost" onclick="mdCheckModal()">🔎 Έλεγχος myDATA <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}<label class="btn btn-ghost cursor-pointer">📊 Εισαγωγή από Excel<input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="xlImportFile(this.files[0]);this.value=''"></label>`) + `
+    `${k === 'exp' ? '<button class="btn btn-ghost" onclick="mailModal()">📧 Εισερχόμενα <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}${k === 'exp' ? '<button class="btn btn-ghost" onclick="mdCheckModal()">🔎 Έλεγχος myDATA <span class="text-[10px] font-bold text-slate-400">DEMO</span></button>' : ''}<label class="btn btn-ghost cursor-pointer">📊 Εισαγωγή από Excel<input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="xlImportFile(this.files[0]);this.value=''"></label>`) + `
   <div id="pendPanel"></div>
   <div class="inline-flex w-full sm:w-auto gap-1 p-1 rounded-xl bg-slate-200/70 mb-5">${tab('exp', 'Αγορές', 'έξοδα')}${tab('sal', 'Πωλήσεις', 'έσοδα')}${tab('thr', 'Προς τρίτους', 'έξοδα')}</div>
   <div class="grid xl:grid-cols-[380px_1fr] gap-6 items-start">
@@ -1421,6 +1421,110 @@ function mdSave(e, mark) {
   const res = saveDoc(c); if (!res) return;
   md.res.missing = md.res.missing.filter(x => x.mark !== mark); md.res.ok.push({ d, i: c });
   renderInvTable(); mdCheckModal(); toast(`✓ Καταχωρήθηκε: ${c.supName} · ${fmt.format(c.amount)}`);
+}
+/* ============ ΕΙΣΕΡΧΟΜΕΝΑ ΤΙΜΟΛΟΓΙΑ ΑΠΟ EMAIL (DEMO) ============
+   Έως 3 λογαριασμοί Gmail. Στο demo δεν γίνεται σύνδεση με Google: τα email είναι εικονικά, σταθερά ανά λογαριασμό.
+   meta/mail = { accounts: {id: {email}}, st: {msgId: {s: 'done'|'ign', inv}} } */
+const MAIL_KEYS = ['τιμολόγιο', 'τιμολόγια', 'παραστατικό', 'e-invoice', 'einvoicing', 'ηλεκτρονική τιμολόγηση', 'invoice'];
+const MAIL_MAX = 3;
+const mailDoc = () => docs['meta/mail'] || {};
+const mailAccounts = () => Object.entries(mailDoc().accounts || {}).filter(([, v]) => v && v.email).map(([id, v]) => ({ id, email: v.email }));
+const mailSt = id => ((mailDoc().st || {})[id]) || null;
+const MAIL_PROV = ['Πάροχος Ηλεκτρονικής Τιμολόγησης', 'e-Τιμολόγηση Υπηρεσίες'];
+function mailDemoMsgs() {
+  const sups = state.suppliers.map(x => x.name).filter(Boolean), out = [];
+  mailAccounts().forEach(a => {
+    const r = mdRng('mail|' + a.email), n = 6 + Math.floor(r() * 6);
+    for (let k = 0; k < n; k++) {
+      const sup = sups.length ? sups[Math.floor(r() * sups.length)] : 'Προμηθευτής ' + (k + 1);
+      const viaProv = r() < 0.35, no = 'Α-' + (Math.floor(r() * 90000) + 10000), date = addDays(today(), -Math.floor(r() * 25));
+      const subj = viaProv ? `Νέο ηλεκτρονικό παραστατικό (e-invoice) ${no} από ${sup}` : pick2(r, [`Τιμολόγιο ${no}`, `Αποστολή τιμολογίου ${no}`, `Παραστατικό ${no} – ${sup}`]);
+      out.push({ id: a.id + '_' + k, acc: a.email, from: viaProv ? MAIL_PROV[Math.floor(r() * 2)] : sup, sup, subj, date, no,
+        kind: viaProv ? 'link' : 'pdf', file: `${no}.pdf`, net: r2(40 + r() * 2500) });
+    }
+  });
+  return out.sort((x, y) => y.date.localeCompare(x.date));
+}
+const pick2 = (r, a) => a[Math.floor(r() * a.length)];
+function mailModal() {
+  ui.mailTab ??= 'new';
+  const accs = mailAccounts();
+  openModal(`<div id="mailBox"><div class="flex items-start justify-between gap-3 mb-1"><h3 class="text-lg font-bold">Εισερχόμενα τιμολόγια <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
+      <button class="text-slate-400 hover:text-slate-900 text-xl leading-none" aria-label="Κλείσιμο" onclick="closeModal()">×</button></div>
+    <p class="text-xs text-slate-500 mb-4">Δοκιμαστική λειτουργία με εικονικά email· δεν γίνεται σύνδεση με το Gmail.</p>
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      ${accs.map(a => `<span class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-sm">${esc(a.email)}<button class="text-slate-300 hover:text-rose-600" aria-label="Αποσύνδεση" onclick="mailDelAcc('${a.id}')">✕</button></span>`).join('')}
+      ${accs.length < MAIL_MAX ? `<button class="btn btn-ghost !py-1 !px-2.5 !text-sm" onclick="mailAddAcc()">＋ Σύνδεση λογαριασμού</button>` : ''}
+    </div>
+    <div id="mailList"></div>
+    <details class="mt-4 text-xs text-slate-500"><summary class="cursor-pointer select-none list-none"><span class="arr">▸</span> Πώς βρίσκονται</summary>
+      <p class="mt-2">Αναζήτηση σε όλους τους λογαριασμούς για: ${MAIL_KEYS.map(esc).join(', ')}, και για συνημμένα PDF. Στην πραγματική σύνδεση μπαίνουν και σε φάκελο «Τιμολόγια» μέσα στο Gmail.</p></details></div>`, true);
+  mailRender();
+}
+function mailRender() {
+  const el = $('#mailList'); if (!el) return;
+  if (!mailAccounts().length) { el.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Σύνδεσε έως 3 λογαριασμούς Gmail για να εμφανιστούν τα τιμολόγια που έρχονται.</div>'; return; }
+  const all = mailDemoMsgs(), grp = { new: all.filter(m => !mailSt(m.id)), done: all.filter(m => (mailSt(m.id) || {}).s === 'done'), ign: all.filter(m => (mailSt(m.id) || {}).s === 'ign') };
+  const tab = (k, l) => `<button class="px-3 py-1.5 rounded-md text-sm font-medium ${ui.mailTab === k ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-900'}" onclick="ui.mailTab='${k}';mailRender()">${l} <span class="text-slate-400">${grp[k].length}</span></button>`;
+  const many = mailAccounts().length > 1;
+  const row = m => { const st = mailSt(m.id);
+    return `<div class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 py-2.5 border-t border-slate-100 text-sm">
+      <span class="w-20 shrink-0 tabular-nums text-slate-500">${dmy(m.date)}</span>
+      <span class="min-w-0 flex-1"><span class="block truncate font-medium">${esc(m.from)}</span><span class="block truncate text-xs text-slate-500">${esc(m.subj)}${many ? ' · ' + esc(m.acc) : ''}</span></span>
+      <button class="text-xs text-slate-600 underline whitespace-nowrap" onclick="mailOpen('${m.id}')">${m.kind === 'pdf' ? '📎 PDF' : '🔗 Link'}</button>
+      ${st ? `<button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${m.id}',null)">Επαναφορά</button>`
+        : `<button class="btn btn-ghost !py-1 !px-2.5 !text-xs" onclick="mailRegister('${m.id}')">Καταχώριση</button><button class="text-xs text-slate-400 hover:text-slate-900 whitespace-nowrap" onclick="mailSet('${m.id}','ign')">Αγνόηση</button>`}
+    </div>`; };
+  const list = grp[ui.mailTab];
+  el.innerHTML = `<div class="inline-flex gap-1 p-1 rounded-lg bg-slate-100 mb-2">${tab('new', 'Νέα')}${tab('done', 'Καταχωρημένα')}${tab('ign', 'Αγνοημένα')}</div>
+    <div class="rounded-xl border border-slate-200 max-h-[50vh] overflow-y-auto">${list.length ? list.map(row).join('') : '<div class="px-4 py-6 text-center text-sm text-slate-400">Τίποτα εδώ.</div>'}</div>`;
+}
+function mailAddAcc() {
+  openModal(`<h3 class="text-lg font-bold mb-1">Σύνδεση λογαριασμού Gmail <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
+    <p class="text-xs text-slate-500 mb-4">Στην πραγματική έκδοση εδώ ανοίγει η σύνδεση της Google (μόνο ανάγνωση). Στο demo γράψε απλώς τη διεύθυνση.</p>
+    <form class="space-y-4" onsubmit="mailSaveAcc(event)"><input id="maEmail" type="email" class="inp" required placeholder="π.χ. grafeio@gmail.com">
+      <div class="flex gap-2 justify-end"><button type="button" class="btn btn-ghost" onclick="mailModal()">Πίσω</button><button class="btn btn-primary">Σύνδεση</button></div></form>`);
+  setTimeout(() => $('#maEmail') && $('#maEmail').focus(), 50);
+}
+function mailSaveAcc(e) {
+  e.preventDefault();
+  const email = $('#maEmail').value.trim().toLowerCase();
+  if (mailAccounts().some(a => a.email === email)) { toast('Ο λογαριασμός είναι ήδη συνδεδεμένος', 'warn'); return mailModal(); }
+  if (mailAccounts().length >= MAIL_MAX) return mailModal();
+  commit([M('meta/mail', { accounts: { [uid()]: { email } } })]); mailModal(); toast(`✓ Συνδέθηκε: ${email}`);
+}
+function mailDelAcc(id) { commit([M('meta/mail', { accounts: { [id]: null } })]); mailModal(); }
+function mailSet(id, s, inv) { commit([M('meta/mail', { st: { [id]: s ? { s, inv: inv || '' } : null } })]); mailRender(); }
+function mailOpen(id) { const m = mailDemoMsgs().find(x => x.id === id); toast(m && m.kind === 'pdf' ? `Στην πραγματική έκδοση το ${m.file} ανοίγει σε νέο tab` : 'Στην πραγματική έκδοση το link του παρόχου ανοίγει σε νέο tab', 'warn'); }
+/* Καταχώριση από email: προσυμπληρώνει προμηθευτή, ημερομηνία, αριθμό· τα υπόλοιπα από το PDF */
+function mailRegister(id) {
+  const m = mailDemoMsgs().find(x => x.id === id); if (!m) return;
+  const known = state.suppliers.find(sp => norm(sp.name) === norm(m.sup));
+  const opts = `<option value="">— Επίλεξε έργο —</option><option value="${OFFICE}">Γραφείο</option>` + projSorted().map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  openModal(`<h3 class="text-lg font-bold mb-1">Καταχώριση από email <span class="ml-1 align-middle rounded bg-slate-200 text-slate-600 text-[10px] font-bold px-1.5 py-0.5">DEMO</span></h3>
+    <p class="text-xs text-slate-500 mb-4 truncate">${esc(m.subj)}</p>
+    <form class="space-y-3.5" onsubmit="mailSave(event,'${id}')">
+      <div class="grid grid-cols-2 gap-3">
+        <div class="min-w-0"><label class="lbl" for="mlDate">Ημερομηνία</label>${dateField('mlDate', m.date)}</div>
+        <div class="min-w-0"><label class="lbl" for="mlNo">Αρ. τιμολογίου</label><input id="mlNo" class="inp" value="${esc(m.no)}"></div></div>
+      <div><label class="lbl" for="mlSup">Προμηθευτής</label><input id="mlSup" class="inp" required value="${esc(known ? known.name : m.sup)}"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="min-w-0"><label class="lbl" for="mlAmt">Καθαρή αξία (€)</label><input id="mlAmt" class="inp" inputmode="decimal" required placeholder="0,00"></div>
+        <div class="min-w-0"><label class="lbl" for="mlType">Είδος</label><select id="mlType" class="inp" onchange="$('#mlCatBox').classList.toggle('hidden',this.value==='mat')"><option value="mat">Υλικά</option><option value="oth">Άλλα</option></select></div></div>
+      <div id="mlCatBox" class="hidden"><label class="lbl" for="mlCat">Κατηγορία</label><select id="mlCat" class="inp">${expCats().map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+      <div><label class="lbl" for="mlProj">Έργο</label><select id="mlProj" class="inp" required>${opts}</select></div>
+      <div class="flex gap-2 justify-end pt-1"><button type="button" class="btn btn-ghost" onclick="mailModal()">Πίσω</button><button class="btn btn-primary">Καταχώριση</button></div>
+    </form>`);
+}
+function mailSave(e, id) {
+  e.preventDefault();
+  const date = dmyToIso($('#mlDate').value); if (!date) return toast('Η ημερομηνία σε μορφή ΗΗ/ΜΜ/ΕΕΕΕ', 'err');
+  const amount = r2(parseDec($('#mlAmt').value)); if (!(amount > 0)) { flash('#mlAmt'); return toast('Συμπλήρωσε την καθαρή αξία', 'err'); }
+  const project = $('#mlProj').value; if (!project) { flash('#mlProj'); return toast('Διάλεξε έργο ή Γραφείο', 'err'); }
+  const etype = $('#mlType').value;
+  const c = { id: uid(), kind: 'exp', date, invNo: $('#mlNo').value.trim(), supName: $('#mlSup').value.trim(), amount, project, etype, cat: etype === 'mat' ? '' : $('#mlCat').value, pay: '', mark: '' };
+  const res = saveDoc(c); if (!res) return;
+  mailSet(id, 'done', c.id); renderInvTable(); mailModal(); toast(`✓ Καταχωρήθηκε: ${c.supName} · ${fmt.format(amount)}`);
 }
 /* ============ ΕΙΚΟΝΑ ΕΠΙΧΕΙΡΗΣΗΣ (DEMO) ============
    Προσομοίωση του myDATA από τα τιμολόγια της εφαρμογής: Έσοδα = πωλήσεις, Έξοδα = αγορές με τιμολόγιο + προς τρίτους
@@ -4210,7 +4314,7 @@ function renderDataCounts() {
   el.innerHTML = chip(state.projects.length, 'έργα') + chip(state.invoices.length, 'τιμολόγια') + chip(state.workers.length, 'εργαζόμενοι') + chip(state.attendance.length, 'ημερομίσθια');
 }
 /* Έγγραφα ρυθμίσεων που μπαίνουν αυτούσια στο αντίγραφο (υπενθυμίσεις, αντιστοιχίες προμηθευτών, πρόσβαση, «το είδα») */
-const BACKUP_EXTRA = ['meta/reminders', 'meta/expcats', 'meta/debts', 'meta/supalias', 'meta/links', 'meta/notif', 'meta/access'];
+const BACKUP_EXTRA = ['meta/mail', 'meta/reminders', 'meta/expcats', 'meta/debts', 'meta/supalias', 'meta/links', 'meta/notif', 'meta/access'];
 async function exportBackup(silent) {
   const data = { app: 'ergologio', version: 5, exportedAt: new Date().toISOString(),
     projects: state.projects, workers: state.workers, suppliers: state.suppliers.map(s => ({ name: s.name })),
